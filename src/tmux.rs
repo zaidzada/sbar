@@ -27,10 +27,39 @@ fn vim_escape(s: &str) -> String {
     out
 }
 
-/// The id and current command of the pane to the right of ours.
+/// The id and current command of the pane files open in: a floating pane in
+/// our window if there is one, otherwise the pane to the right of ours.
 fn right_pane() -> Option<(String, String)> {
-    let out = tmux(&["display", "-p", "-t", "{right-of}", "#{pane_id} #{pane_current_command}"])?;
-    let (id, cmd) = out.split_once(' ')?;
+    floating_pane().or_else(|| {
+        let out = tmux(&["display", "-p", "-t", "{right-of}", "#{pane_id} #{pane_current_command}"])?;
+        let (id, cmd) = out.split_once(' ')?;
+        Some((id.to_string(), cmd.to_string()))
+    })
+}
+
+/// The id and current command of a floating pane in our window, preferring
+/// the nearest one to the right of ours.
+fn floating_pane() -> Option<(String, String)> {
+    let ours: u32 = tmux(&["display", "-p", "#{pane_right}"])?.parse().ok()?;
+    let panes = tmux(&["list-panes", "-F", "#{pane_floating_flag} #{pane_left} #{pane_id} #{pane_current_command}"])?;
+    pick_floating(&panes, ours)
+}
+
+/// From `list-panes` lines of `floating left id command`, the floating pane
+/// nearest to the right of column `ours`, or else the first floating pane.
+fn pick_floating(panes: &str, ours: u32) -> Option<(String, String)> {
+    let floats: Vec<(u32, &str, &str)> = panes
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.splitn(4, ' ');
+            let floating = words.next()? == "1";
+            let left = words.next()?.parse().ok()?;
+            let (id, cmd) = (words.next()?, words.next().unwrap_or_default());
+            floating.then_some((left, id, cmd))
+        })
+        .collect();
+    let right = floats.iter().filter(|(left, ..)| *left > ours).min_by_key(|(left, ..)| *left);
+    let (_, id, cmd) = right.or(floats.first())?;
     Some((id.to_string(), cmd.to_string()))
 }
 
@@ -71,7 +100,8 @@ fn editing(cmd: &str) -> bool {
     EDITORS.contains(&cmd) || cmd == program(&editor())
 }
 
-/// Open `path` in the pane to the right of ours. If that pane is already
+/// Open `path` in a floating pane in our window, or else the pane to the right
+/// of ours. If that pane is already
 /// running vim, use `:e`; if it's a shell, type the `$EDITOR` command; if it's
 /// busy in some other editor, or there's no pane to the right, open a new
 /// window named after the file. Focus moves to wherever the file was opened.
@@ -111,7 +141,8 @@ fn program(cmd: &str) -> &str {
     first.rsplit('/').next().unwrap_or(first)
 }
 
-/// View `path` in the pager in the pane to the right of ours. If that pane is
+/// View `path` in the pager in a floating pane in our window, or else the pane
+/// to the right of ours. If that pane is
 /// already running the pager, quit it first; if it's a shell, type the
 /// command. A pane busy in an editor is left alone, and with no pane to the right
 /// the file opens in a new window. Focus moves to wherever the file was opened.
@@ -259,6 +290,16 @@ mod tests {
         assert_eq!(parse_colour("colour240"), Some(Color::Indexed(240)));
         assert_eq!(parse_colour("yellow"), Some(Color::Yellow));
         assert_eq!(parse_colour("default"), None);
+    }
+
+    #[test]
+    fn floating_target() {
+        let id = |p: Option<(String, String)>| p.map(|(id, _)| id);
+        let panes = "0 0 %0 sbar\n1 5 %1 zsh\n1 90 %2 vim\n1 50 %3 less\n0 41 %4 zsh";
+        assert_eq!(id(pick_floating(panes, 40)).as_deref(), Some("%3"));
+        assert_eq!(id(pick_floating(panes, 95)).as_deref(), Some("%1"));
+        assert_eq!(pick_floating("0 0 %0 sbar\n0 41 %4 zsh", 40), None);
+        assert_eq!(pick_floating("1 50 %3 ", 40), Some(("%3".into(), "".into())));
     }
 
     #[test]

@@ -92,7 +92,7 @@ The status and branch are re-read at startup, on `r`, when the sidebar regains f
 
 ## How files are opened
 
-`o`, `Enter` and double-click on a file target the pane to the right of sbar:
+`o`, `Enter` and double-click on a file target a floating pane in sbar's window if there is one (the nearest one to the right of sbar, if any are), and otherwise the pane to the right of sbar. sbar never creates floating panes; open one yourself (tmux 3.8+) to have files land there:
 
 - if it is running `vim`/`nvim`/`vi`, sbar sends `:e <file>`
 - if it is a shell, sbar types `$EDITOR '<file>'` (`vim` if `$EDITOR` is unset) and presses Enter
@@ -102,7 +102,7 @@ Focus then moves to the pane (or window) holding the file.
 
 `O` always opens a new window named after the file.
 
-`p` views the file in `$PAGER`, or `less -R` if it is unset, in the pane to the right. If that pane is already running the pager, sbar quits it first; if it is running an editor, or there is no pane to the right, the file opens in a new window instead.
+`p` views the file in `$PAGER`, or `less -R` if it is unset, in that same target pane. If that pane is already running the pager, sbar quits it first; if it is running an editor, or there is no pane to the right, the file opens in a new window instead.
 
 `e` edits the file in `$EDITOR` in a popup like `Space`'s, for a quick change without leaving the sidebar; the popup closes when you quit the editor.
 
