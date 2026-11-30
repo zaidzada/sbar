@@ -474,23 +474,37 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     // terminal regains focus, so re-read the colour on focus and again on the
     // next keypress in case the hook hadn't finished yet.
     let mut recheck = false;
+    // Skip redrawing on ignored events like FocusLost: ratatui still writes SGR
+    // resets and hide-cursor sequences, which trips tmux's monitor-activity.
+    let mut redraw = true;
     while !app.quit {
-        terminal.draw(|f| app.draw(f))?;
+        if redraw {
+            terminal.draw(|f| app.draw(f))?;
+            redraw = false;
+        }
         match event::read()? {
             Event::FocusGained => {
                 // files may have changed in the editor pane while we were away
                 app.refresh_git();
                 app.selection = selection_bg();
                 recheck = true;
+                redraw = true;
             }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if recheck {
                     app.selection = selection_bg();
                     recheck = false;
                 }
-                app.on_key(key)
+                app.on_key(key);
+                redraw = true;
             }
-            Event::Mouse(m) => app.on_mouse(m),
+            Event::Mouse(m)
+                if matches!(m.kind, MouseEventKind::Down(_) | MouseEventKind::ScrollDown | MouseEventKind::ScrollUp) =>
+            {
+                app.on_mouse(m);
+                redraw = true;
+            }
+            Event::Resize(_, _) => redraw = true,
             _ => {}
         }
     }
