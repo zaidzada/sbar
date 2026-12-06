@@ -1,5 +1,7 @@
 mod config;
 mod git;
+mod mux;
+mod rex;
 mod tmux;
 mod tree;
 
@@ -64,7 +66,7 @@ struct App {
     quit: bool,
     /// Shown in the footer until the next key or click.
     message: Option<String>,
-    /// Background of the selected row, from tmux's `mode-style`.
+    /// Background of the selected row (from tmux's `mode-style`, or detected from the terminal).
     selection: Color,
     /// `None` outside a git work tree, which hides the gutter.
     git: Option<git::Status>,
@@ -74,7 +76,7 @@ impl App {
     fn new(dir: PathBuf, config: Config) -> Self {
         let mut root = Node::new(dir);
         root.expand(&config.ignore);
-        let mut app = App { config, root, rows: Vec::new(), cursor: 0, show_hidden: true, list: ListState::default(), list_height: 0, last_click: None, help: false, quit: false, message: None, selection: selection_bg(), git: None };
+        let mut app = App { config, root, rows: Vec::new(), cursor: 0, show_hidden: true, list: ListState::default(), list_height: 0, last_click: None, help: false, quit: false, message: None, selection: SELECTION_FALLBACK, git: None };
         app.refresh_git();
         app.rebuild();
         app
@@ -161,7 +163,7 @@ impl App {
         if self.current().is_dir {
             self.toggle();
         } else {
-            tmux::open(&self.current().path);
+            mux::open(&self.current().path);
         }
     }
 
@@ -171,7 +173,7 @@ impl App {
             self.toggle();
         } else {
             let p = &self.config.preview;
-            tmux::preview(&p.command, &p.args, &row.path);
+            mux::preview(&p.command, &p.args, &row.path);
         }
     }
 
@@ -179,7 +181,7 @@ impl App {
         let row = self.current();
         if !row.is_dir {
             // the popup blocks until the editor quits, so the file may have changed
-            tmux::edit(&row.path);
+            mux::edit(&row.path);
             self.refresh_git();
         }
     }
@@ -187,7 +189,7 @@ impl App {
     fn view_file(&mut self) {
         let row = self.current();
         if !row.is_dir {
-            tmux::view(&row.path);
+            mux::view(&row.path);
         }
     }
 
@@ -197,14 +199,14 @@ impl App {
             return;
         }
         if in_window {
-            tmux::open_in_window(&row.path);
+            mux::open_in_window(&row.path);
         } else {
-            tmux::open(&row.path);
+            mux::open(&row.path);
         }
     }
 
     fn diff(&mut self, in_window: bool) {
-        if let Err(msg) = tmux::diff(&self.current().path, in_window) {
+        if let Err(msg) = mux::diff(&self.current().path, in_window) {
             self.message = Some(msg);
         }
     }
@@ -227,7 +229,7 @@ impl App {
     }
 
     fn copy_path(&mut self) {
-        let ok = tmux::copy(&self.current().path);
+        let ok = mux::copy(&self.current().path);
         self.message = Some(if ok { "copied path" } else { "copy failed" }.into());
     }
 
@@ -235,12 +237,19 @@ impl App {
         let path = self.current().path.clone();
         self.root.load(&self.config.ignore);
         self.refresh_git();
+        self.refresh_selection();
         self.rebuild();
         self.select_path(&path);
     }
 
     fn refresh_git(&mut self) {
         self.git = git::Status::load(&self.root.path);
+    }
+
+    fn refresh_selection(&mut self) {
+        if let Some(bg) = mux::selection_bg() {
+            self.selection = bg;
+        }
     }
 
     fn on_key(&mut self, key: KeyEvent) {
@@ -328,7 +337,7 @@ impl App {
                 self.toggle();
             }
         } else if double {
-            tmux::open(&self.current().path);
+            mux::open(&self.current().path);
         }
     }
 
@@ -462,12 +471,8 @@ fn draw_help(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), popup);
 }
 
-/// Selected-row background when tmux doesn't give us one.
+/// Selected-row background when neither tmux nor the terminal gives us one.
 const SELECTION_FALLBACK: Color = Color::Indexed(250);
-
-fn selection_bg() -> Color {
-    tmux::selection_bg().unwrap_or(SELECTION_FALLBACK)
-}
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     // A light/dark switch flips tmux's theme from a background hook when the
@@ -486,13 +491,13 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
             Event::FocusGained => {
                 // files may have changed in the editor pane while we were away
                 app.refresh_git();
-                app.selection = selection_bg();
-                recheck = true;
+                app.refresh_selection();
+                recheck = mux::needs_focus_recheck();
                 redraw = true;
             }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 if recheck {
-                    app.selection = selection_bg();
+                    app.refresh_selection();
                     recheck = false;
                 }
                 app.on_key(key);
@@ -523,6 +528,8 @@ fn main() -> io::Result<()> {
         let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
         prev_hook(info);
     }));
+    // query selection colour once raw mode is on, before mouse/focus events start
+    app.refresh_selection();
     execute!(io::stdout(), EnableMouseCapture, EnableFocusChange)?;
     let result = run(&mut terminal, &mut app);
     let _ = execute!(io::stdout(), DisableMouseCapture, DisableFocusChange);
