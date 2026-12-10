@@ -4,6 +4,26 @@ A minimal, `tree`-style file browser meant to live in a tmux or [Rex](https://ww
 
 Written in Rust with [ratatui](https://ratatui.rs).
 
+## Install
+
+Download a prebuilt binary for your platform from the [latest release](https://github.com/zaidzada/sbar/releases/latest):
+
+```sh
+# macOS (Apple Silicon)
+curl -fsSL https://github.com/zaidzada/sbar/releases/latest/download/sbar-aarch64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin
+
+# macOS (Intel)
+curl -fsSL https://github.com/zaidzada/sbar/releases/latest/download/sbar-x86_64-apple-darwin.tar.gz | tar -xz -C ~/.local/bin
+
+# Linux (x86_64)
+curl -fsSL https://github.com/zaidzada/sbar/releases/latest/download/sbar-x86_64-unknown-linux-musl.tar.gz | tar -xz -C ~/.local/bin
+
+# Linux (ARM64)
+curl -fsSL https://github.com/zaidzada/sbar/releases/latest/download/sbar-aarch64-unknown-linux-musl.tar.gz | tar -xz -C ~/.local/bin
+```
+
+Make sure `~/.local/bin` exists and is in your `PATH` (or extract to another directory in `PATH`, such as `/usr/local/bin`). Run `sbar [DIR]` (defaults to the current directory).
+
 ## Build
 
 ```sh
